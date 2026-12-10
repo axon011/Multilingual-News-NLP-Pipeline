@@ -96,6 +96,7 @@ def evaluate_ner(max_samples: int = 1000):
 def evaluate_classification(model_path: str = "models/event_classifier"):
     """Evaluate classifier on 10kGNAD test set."""
     from src.data.dataset import LABEL2ID, load_10kgnad
+    from src.evaluation.labels import trained_label_id
     from src.evaluation.metrics import compute_classification_metrics
     from src.models.classifier import EventClassifier
 
@@ -112,7 +113,8 @@ def evaluate_classification(model_path: str = "models/event_classifier"):
 
     for text in test_split.texts:
         result = classifier.classify(text)
-        pred_labels.append(LABEL2ID[result.label])
+        # "Other" (low confidence) is not a trained class: use the raw argmax
+        pred_labels.append(trained_label_id(result.label, result.all_scores, LABEL2ID))
         # Collect prediction probabilities in label index order for ROC-AUC
         pred_probs.append([result.all_scores[name] for name in label_names])
 
