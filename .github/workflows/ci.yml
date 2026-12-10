@@ -30,4 +30,4 @@ jobs:
           pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements.txt
       - name: Run CPU tests
-        run: pytest tests/test_config.py tests/test_preprocessing.py tests/test_langdetect.py -v --tb=short
+        run: pytest tests/test_config.py tests/test_preprocessing.py tests/test_langdetect.py tests/test_eval_labels.py -v --tb=short

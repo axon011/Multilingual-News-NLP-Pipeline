@@ -2,17 +2,17 @@
 
 End-to-end NLP system for processing German news content — from raw audio to structured insights. Handles speech-to-text, named entity recognition, event classification, translation, and summarization through a unified FastAPI service with a live web dashboard.
 
-Built for a 4GB VRAM constraint (RTX 3050), demonstrating production-grade model orchestration on consumer hardware.
+Built for a 4GB VRAM constraint (RTX 3050) to practise running several models on consumer hardware. Every number below is from the author's own local runs on that laptop; `results/` is not committed, so none of them can be re-checked from this repo without re-running the scripts (and the trained classifier is not published, see Quick Start).
 
 ## Key Results
 
-| Metric | Value |
-|--------|-------|
-| NER F1 (German, WikiANN) | **0.647** |
-| Event Classification Accuracy | **93.4%** |
-| Cross-lingual NER vs translate-then-NER | **+13% F1, 8.4x faster** |
-| ASR Word Error Rate | **12.1%** |
-| End-to-end latency (text → structured JSON) | **~250ms** (without summary) |
+| Metric | Value | Sample |
+|--------|-------|--------|
+| NER F1 (German, WikiANN) | **0.647** | 500 sentences |
+| Event classification accuracy (4 coarse classes) | **93.4%** | 806 test articles |
+| ASR word error rate | **12.1%** | 15 speech-synthesised clips (not real speech) |
+| Summarization ROUGE-1 | 0.523 | 5 self-written paragraphs |
+| End-to-end latency (text → structured JSON) | ~250ms (without summary) | single local measurement |
 
 ## Architecture
 
@@ -35,17 +35,17 @@ Audio (German) ──► Whisper ASR ──► Language Detection ──► Cros
 
 ### Design Decisions
 
-**Cross-lingual NER over translate-then-NER** — Translating German text to English before NER corrupts entity boundaries. German compound words like "Bundesverfassungsgericht" become "Federal Constitutional Court" (1 word → 3), breaking character offsets. XLM-RoBERTa handles German directly with zero-shot cross-lingual transfer — **+13% F1 and 8.4x faster** on 200 samples.
+**Cross-lingual NER over translate-then-NER** — Translating German text to English before NER corrupts entity boundaries. German compound words like "Bundesverfassungsgericht" become "Federal Constitutional Court" (1 word → 3), breaking character offsets. The NER model (`xlm-roberta-large-finetuned-conll03-german`) is already fine-tuned on German, so running it on German text is plain in-language NER, not zero-shot transfer. In a 200-sentence WikiANN comparison it scored 0.681 F1 against 0.551 for translate-then-NER (13 F1 points), but the baseline is weak: the same German-finetuned model run on the English translation, with a hand-written substring mapping back to German tokens (see `scripts/compare_ner_approaches.py`). It shows that this naive baseline is worse, not that cross-lingual NER beats a well-built translate-then-NER pipeline.
 
-**Smart VRAM caching** — NER + Classifier stay co-resident (~1.6GB), only evicted when summarization needs VRAM. Batch RSS processing uses stage-batched loading (4 model loads for N articles instead of 4N). Repeat request latency drops from ~15s to ~40ms.
+**Smart VRAM caching** — NER + Classifier stay co-resident (~1.6GB), only evicted when summarization needs VRAM. Batch RSS processing uses stage-batched loading (4 model loads for N articles instead of 4N). Repeat request latency drops from ~15s to ~40ms (one local measurement).
 
-**CTranslate2 for Whisper** — The German-finetuned Whisper model is converted to CTranslate2 format with int8 quantization, reducing memory footprint while maintaining accuracy.
+**CTranslate2 for Whisper** — The German-finetuned Whisper model is converted to CTranslate2 format with int8 quantization, reducing memory footprint (accuracy was not compared against the unquantised model).
 
-**FP16 safetensors** — All transformer models pre-saved as FP16 locally. Halves disk I/O — NER load time dropped from 14.9s to 5.0s. Total model disk: ~2.1GB (down from ~4.1GB with FP32).
+**FP16 safetensors** — All transformer models pre-saved as FP16 locally. Halves the disk footprint: total model disk ~2.1GB (down from ~4.1GB with FP32). NER load time dropped from 14.9s to 5.0s in a single local measurement, not a repeated benchmark.
 
 ## Models
 
-| Component | Model | VRAM | Latency (P50) |
+| Component | Model | VRAM | Latency (P50, single local run) |
 |-----------|-------|------|---------------|
 | ASR | whisper-tiny-german (CTranslate2, int8) | ~0 MB* | 289ms |
 | NER | xlm-roberta-large-finetuned-conll03-german (FP16) | 1,067 MB | 43ms |
@@ -79,7 +79,9 @@ PER scores highest — person names are consistent across languages. ORG is hard
 
 **93.4% accuracy, 93.9% macro F1** — achieved in 3 epochs with gradient accumulation (effective batch size 16).
 
-### Cross-Lingual NER vs Translate-then-NER (200 samples)
+### Cross-Lingual NER vs Translate-then-NER (200 WikiANN sentences, one run)
+
+The baseline translates each German sentence to English (opus-mt-de-en), runs the same German-finetuned NER model on the English text, and maps entities back to German tokens by substring matching. It is a naive baseline written for this comparison, so read the gap with that in mind.
 
 | Metric | Cross-Lingual | Translate-then-NER |
 |--------|--------------|-------------------|
@@ -91,14 +93,16 @@ PER scores highest — person names are consistent across languages. ORG is hard
 
 ### ASR & Summarization
 
+Both are tiny, informal checks: the ASR clips are German speech **synthesised with gTTS** from 15 reference sentences (`data/eval_audio/references.json`; the audio files are not committed), so 12.1% WER says little about real recordings. The ROUGE score is over **5 paragraphs the author wrote**, with reference summaries the author wrote; each paragraph is translated to English before summarising.
+
 | Component | Metric | Score |
 |-----------|--------|-------|
-| ASR | WER | 12.1% |
-| Summarization | ROUGE-1 / ROUGE-2 / ROUGE-L | 0.523 / 0.227 / 0.381 |
+| ASR | WER (n = 15 synthesised clips) | 12.1% |
+| Summarization | ROUGE-1 / ROUGE-2 / ROUGE-L (n = 5) | 0.523 / 0.227 / 0.381 |
 
 ## Production Benchmarks
 
-Measured on NVIDIA RTX 3050 Laptop GPU (4GB VRAM), 10 runs with 3 warmup, CUDA-synchronized timing:
+Measured once on one NVIDIA RTX 3050 Laptop GPU (4GB VRAM), 10 runs with 3 warmup, CUDA-synchronized timing. These are single local measurements, not averages over machines or sessions:
 
 | Component | Mean | P95 | Peak VRAM | Throughput |
 |-----------|------|-----|-----------|------------|
@@ -139,7 +143,8 @@ converter = ctranslate2.converters.TransformersConverter('primeline/whisper-tiny
 converter.convert('models/whisper-tiny-german-ct2', quantization='int8')
 "
 
-# Train the event classifier
+# Train the event classifier (the trained classifier is not published,
+# so a fresh clone must run this before it can classify)
 python -m scripts.train_classifier
 ```
 
@@ -166,10 +171,10 @@ docker compose up --build
 | `GET` | `/health` | Health check with GPU status |
 | `GET` | `/models` | Loaded models and memory usage |
 | `POST` | `/extract` | NER + classification on text |
-| `POST` | `/scrape` | URL scraping + NER + classification |
+| `POST` | `/scrape` | URL scraping + NER + classification (fetches any URL you give it; do not expose publicly) |
 | `POST` | `/rss` | Batch RSS feed processing |
 | `POST` | `/asr/transcribe` | Audio transcription |
-| `POST` | `/pipeline` | Full pipeline (text or audio) |
+| `POST` | `/pipeline` | Full pipeline on an uploaded **audio file** (wav, mp3, flac, ogg, max 25MB); for text use `/extract` or the Python API |
 
 ### Python API
 
@@ -197,7 +202,7 @@ python -m scripts.evaluate
 # Individual components
 python -m scripts.evaluate --component ner --max-samples 500
 python -m scripts.evaluate --component classifier
-python -m scripts.evaluate --component asr --max-samples 15
+python -m scripts.evaluate --component asr --max-samples 15   # needs data/eval_audio/sample_*.mp3 (gTTS-generated, not committed)
 
 # Latency benchmarks
 python -m scripts.run_benchmark
@@ -209,14 +214,14 @@ python -m scripts.compare_ner_approaches
 ## Tests
 
 ```bash
-# All tests (requires GPU)
+# All tests (needs the downloaded models and a GPU)
 python -m pytest tests/ -v
 
-# CPU-only tests
-python -m pytest tests/test_config.py tests/test_preprocessing.py tests/test_langdetect.py -v
+# CPU-only tests (these are the ones CI runs)
+python -m pytest tests/test_config.py tests/test_preprocessing.py tests/test_langdetect.py tests/test_eval_labels.py -v
 ```
 
-53 tests covering config loading, text preprocessing, language detection, NER, classification, translation, and API endpoints.
+55 tests covering config loading, text preprocessing, language detection, NER, classification, translation, and API endpoints. CI runs only the 30 CPU-only ones; the other 25 need the downloaded models and a GPU.
 
 ## Project Structure
 
@@ -242,7 +247,7 @@ python -m pytest tests/test_config.py tests/test_preprocessing.py tests/test_lan
 │   ├── evaluation/                   # Metrics + benchmarking
 │   ├── data/                         # Dataset loaders, preprocessing, scraping
 │   └── pipeline.py                   # Pipeline orchestration
-├── tests/                            # 53 tests
+├── tests/                            # 55 tests
 ├── Makefile
 ├── pyproject.toml
 └── requirements.txt

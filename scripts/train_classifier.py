@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.data.dataset import LABEL2ID, load_10kgnad
+from src.evaluation.labels import trained_label_id
 from src.evaluation.metrics import compute_classification_metrics
 from src.models.classifier import EventClassifier
 from src.utils.config import get_config
@@ -126,13 +127,7 @@ def main():
         for text in test_split.texts:
             result = eval_classifier.classify(text)
             # Use raw argmax for evaluation — "Other" is not a training label
-            pred_id = LABEL2ID.get(result.label)
-            if pred_id is None:
-                # Confidence was below threshold, use the highest-scoring trained class
-                pred_id = max(
-                    range(len(label_names)), key=lambda i: result.all_scores[label_names[i]]
-                )
-            pred_labels.append(pred_id)
+            pred_labels.append(trained_label_id(result.label, result.all_scores, LABEL2ID))
             pred_probs.append([result.all_scores[name] for name in label_names])
 
         metrics = compute_classification_metrics(
